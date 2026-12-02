@@ -1,0 +1,39 @@
+# Local development stack: SQL Server + the API.
+#   docker compose up --build
+# Then open http://localhost:8080/scalar
+#
+# Values here are development defaults. Override them with environment variables or an .env file.
+
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Dev_Passw0rd!}
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$${MSSQL_SA_PASSWORD}" -C -Q "SELECT 1" -b -o /dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: Server=db;Database=JwtTokenWithIdentity;User Id=sa;Password=${MSSQL_SA_PASSWORD:-Dev_Passw0rd!};TrustServerCertificate=True
+    ports:
+      - "8080:8080"
+    volumes:
+      - data-protection-keys:/keys
+
+volumes:
+  mssql-data:
+  data-protection-keys:

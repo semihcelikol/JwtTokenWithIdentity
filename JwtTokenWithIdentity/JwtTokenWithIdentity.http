@@ -1,0 +1,93 @@
+# Run these requests from Visual Studio, Rider or VS Code (REST Client) one after another.
+# In Development, email codes are written to the application log.
+
+@baseUrl = http://localhost:5000
+@email = jane@example.com
+@password = Passw0rd!demo
+
+### 1. Register (the confirmation code appears in the log)
+POST {{baseUrl}}/api/account/register
+Content-Type: application/json
+
+{
+  "fullName": "Jane Doe",
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### 2. Confirm the email: paste the code from the log
+POST {{baseUrl}}/api/account/confirm-email
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "code": "PASTE-CODE-FROM-LOG"
+}
+
+### 3. Login
+# @name login
+POST {{baseUrl}}/api/account/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### 4. Call a protected endpoint with the access token
+GET {{baseUrl}}/api/products?page=1&pageSize=10
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 5. Who am I?
+GET {{baseUrl}}/api/manage/profile
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 6. Get a new token pair (the old refresh token stops working)
+# @name refresh
+POST {{baseUrl}}/api/account/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{login.response.body.$.refreshToken}}"
+}
+
+### 7. Replaying the old refresh token is detected and revokes every session
+POST {{baseUrl}}/api/account/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{login.response.body.$.refreshToken}}"
+}
+
+### 8. Admin login (seeded in Development, see appsettings.Development.json)
+# @name admin
+POST {{baseUrl}}/api/account/login
+Content-Type: application/json
+
+{
+  "email": "admin@example.com",
+  "password": "Admin123!dev"
+}
+
+### 9. Create a product (Admin or Manager only)
+POST {{baseUrl}}/api/products
+Authorization: Bearer {{admin.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Headphones",
+  "unitPrice": 79.90
+}
+
+### 10. List users with their roles (Admin only)
+GET {{baseUrl}}/api/admin/users
+Authorization: Bearer {{admin.response.body.$.accessToken}}
+
+### 11. Logout: revokes the refresh token
+POST {{baseUrl}}/api/account/logout
+Authorization: Bearer {{admin.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "refreshToken": "{{admin.response.body.$.refreshToken}}"
+}

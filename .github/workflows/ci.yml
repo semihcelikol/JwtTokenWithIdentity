@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: |
+          dotnet restore JwtTokenWithIdentity.sln
+          dotnet tool restore
+
+      - name: Check formatting
+        run: dotnet format JwtTokenWithIdentity.sln --verify-no-changes --no-restore
+
+      - name: Build
+        run: dotnet build JwtTokenWithIdentity.sln --configuration Release --no-restore
+
+      - name: Check that migrations match the model
+        run: dotnet ef migrations has-pending-model-changes --project JwtTokenWithIdentity --configuration Release --no-build
+
+      - name: Test
+        run: dotnet test --solution JwtTokenWithIdentity.sln --configuration Release --no-build
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build --tag jwt-token-with-identity:ci .
