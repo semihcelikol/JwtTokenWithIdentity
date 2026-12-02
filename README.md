@@ -20,6 +20,7 @@ two-factor authentication, account lockout, rate limiting and RS256 with a JWKS 
 - [How the tokens work](#how-the-tokens-work)
 - [Endpoints](#endpoints)
 - [Configuration](#configuration)
+- [Sending emails (and SMS)](#sending-emails-and-sms)
 - [RS256 and JWKS](#rs256-and-jwks)
 - [Security notes](#security-notes)
 - [Custom JWT or `MapIdentityApi`?](#custom-jwt-or-mapidentityapi)
@@ -145,7 +146,38 @@ In Development, email codes are written to the console log instead of being sent
 Invalid JWT settings stop the application at startup with a clear message instead of failing at the first request.
 Outside Development, provide secrets through environment variables (`Jwt__SigningKey`) or a secret store, never
 through `appsettings.json`. The application also refuses to start outside Development until a real
-`IAccountEmailSender` (SMTP, SendGrid, …) is registered.
+`IAccountEmailSender` (SMTP, SendGrid, …) is registered; see [Sending emails](#sending-emails-and-sms).
+
+## Sending emails (and SMS)
+
+The project does **not** send real emails. It only defines the contract
+[`IAccountEmailSender`](JwtTokenWithIdentity/Email/IAccountEmailSender.cs):
+
+```csharp
+Task SendEmailConfirmationCodeAsync(ApplicationUser user, string code, CancellationToken cancellationToken);
+Task SendPasswordResetCodeAsync(ApplicationUser user, string code, CancellationToken cancellationToken);
+```
+
+- In **Development**, `LoggingAccountEmailSender` writes the codes to the console log.
+- In **every other environment** the application refuses to start until you register a real implementation,
+  so a system that cannot deliver codes (or logs them) never reaches production by accident.
+
+To send real emails, implement the interface and register it in `AddAccountEmailSender`
+([ServiceCollectionExtensions.cs](JwtTokenWithIdentity/Infrastructure/ServiceCollectionExtensions.cs)).
+Nothing else in the code changes. Common choices:
+
+| Option | When it fits |
+| --- | --- |
+| SMTP with [MailKit](https://github.com/jstedfast/MailKit) | Any mail server (Gmail, Outlook, your own); `System.Net.Mail.SmtpClient` is no longer recommended |
+| SendGrid, Amazon SES, Azure Communication Services | Production delivery rates, bounce handling and tracking |
+
+Tip: for local testing, run [Mailpit](https://mailpit.axllent.org/) as a fake SMTP server and read the messages
+in its web UI instead of copying codes from the log.
+
+**SMS** is not included. ASP.NET Core Identity already has phone number confirmation and a phone token provider;
+add an SMS provider (Twilio, a local operator, …) behind a similar interface if you need it.
+Avoid SMS as a second factor: it is vulnerable to SIM swapping. The authenticator app (TOTP) flow in this
+project is the stronger option.
 
 ## RS256 and JWKS
 
