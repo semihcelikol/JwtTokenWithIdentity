@@ -3,154 +3,282 @@
 [![CI](https://github.com/semihcelikol/JwtTokenWithIdentity/actions/workflows/ci.yml/badge.svg)](https://github.com/semihcelikol/JwtTokenWithIdentity/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A complete, security-focused example of **JWT authentication with ASP.NET Core Identity** on **.NET 10**.
+A beginner-friendly but **production-minded** example of how to log users in to an
+ASP.NET Core Web API with **JWT tokens** and **ASP.NET Core Identity** on **.NET 10**.
 
-It shows the whole lifecycle, not just "how to create a token": registration with email confirmation,
-short-lived access tokens, rotating refresh tokens with reuse detection, logout, roles and policies,
-two-factor authentication, account lockout, rate limiting and RS256 with a JWKS endpoint.
+📝 **Blog post (Turkish):** [.NET Core Web API JWT Identity kullanımı](https://semihcelikol.com/net-core-web-api-jwt-identity-kullanimi/)
 
-> Looking for the original, minimal version from the blog post
-> ([.NET Core Web API JWT Identity kullanımı](https://semihcelikol.com/net-core-web-api-jwt-identity-kullanimi/))?
-> It is preserved under the [`v1-net9`](https://github.com/semihcelikol/JwtTokenWithIdentity/tree/v1-net9) tag.
+> The blog post was written for the first, simpler version of this project.
+> That version is kept as it was under the [`v1-net9`](https://github.com/semihcelikol/JwtTokenWithIdentity/tree/v1-net9) tag,
+> so the code in the article still matches. The `master` branch is the improved version described below.
 
-## Contents
+---
 
-- [Features](#features)
-- [Quick start](#quick-start)
-- [How the tokens work](#how-the-tokens-work)
-- [Endpoints](#endpoints)
-- [Configuration](#configuration)
-- [Sending emails (and SMS)](#sending-emails-and-sms)
-- [RS256 and JWKS](#rs256-and-jwks)
-- [Security notes](#security-notes)
-- [Custom JWT or `MapIdentityApi`?](#custom-jwt-or-mapidentityapi)
-- [Project layout](#project-layout)
-- [Tests](#tests)
+## Table of contents
 
-## Features
+1. [Who is this for?](#1-who-is-this-for)
+2. [JWT in five minutes](#2-jwt-in-five-minutes)
+3. [Run it on your machine](#3-run-it-on-your-machine)
+4. [Try it step by step](#4-try-it-step-by-step)
+5. [What happens when you log in?](#5-what-happens-when-you-log-in)
+6. [Features and why they exist](#6-features-and-why-they-exist)
+7. [Where to start reading the code](#7-where-to-start-reading-the-code)
+8. [All endpoints](#8-all-endpoints)
+9. [Settings](#9-settings)
+10. [Sending emails (and SMS)](#10-sending-emails-and-sms)
+11. [Running the tests](#11-running-the-tests)
+12. [Going further](#12-going-further)
+13. [Troubleshooting](#13-troubleshooting)
 
-| Area | What is implemented |
-| --- | --- |
-| Access tokens | Short-lived (5 min) signed JWTs with `sub`, `email`, `name`, `jti` and `role` claims |
-| Refresh tokens | Opaque, random, stored only as SHA-256 hashes, rotated on every use |
-| Reuse detection | Replaying a rotated token revokes every session of that user |
-| Logout | Single session (`logout`) or every device (`logout-all`) |
-| Roles & policies | `Admin`, `Manager`, `User`; `ManageProducts` policy; admin API to grant roles |
-| Account | Email confirmation, password reset, password change |
-| Two-factor | Authenticator app (TOTP) with recovery codes |
-| Brute force | Account lockout (5 attempts / 15 min) and per-IP rate limiting on account endpoints |
-| No enumeration | Register, login and password reset do not reveal whether an email is registered |
-| Signing | HS256 shared secret or RS256 key file with a public JWKS endpoint |
-| API docs | OpenAPI document + [Scalar](https://github.com/scalar/scalar) UI in Development |
-| Errors | RFC 9457 `ProblemDetails` everywhere; no exception details leak to clients |
-| Delivery | Dockerfile, Docker Compose, GitHub Actions CI, Dependabot |
+---
 
-## Quick start
+## 1. Who is this for?
 
-### Option A: Docker Compose (no local SQL Server needed)
+- You know some C# and have built a small ASP.NET Core API.
+- You want to protect your API so only signed-in users can call it.
+- You have heard about "JWT", "access token" and "refresh token" and want to see them working in real code.
+
+You do **not** need to know Identity or security in depth. Every important piece of code has a comment that explains **why** it is there.
+
+---
+
+## 2. JWT in five minutes
+
+### Authentication vs. authorization
+
+| Word | Question it answers | Example |
+| --- | --- | --- |
+| **Authentication** | *Who are you?* | Logging in with email and password |
+| **Authorization** | *What are you allowed to do?* | Only admins may delete products |
+
+### What is a JWT?
+
+A **JWT** (JSON Web Token, pronounced "jot") is a piece of text the server gives you after you log in.
+It looks like this (three parts separated by dots):
+
+```
+eyJhbGciOiJIUzI1NiJ9 . eyJzdWIiOiIxMjMiLCJyb2xlIjoiVXNlciJ9 . SflKxwRJSMeKKF2QT4fwpM...
+      header                         payload                          signature
+```
+
+- **Header:** which algorithm signed the token.
+- **Payload:** information about you, called **claims**: your id (`sub`), email, name, roles, expiry time.
+- **Signature:** proof that the server created the token and nobody changed it.
+
+> ⚠️ The payload is only **encoded, not encrypted**. Anyone can read it (try pasting a token into [jwt.io](https://jwt.io)).
+> Never put passwords or secrets in a token. The signature only stops people from **changing** it.
+
+### Access token and refresh token
+
+This project gives you **two** tokens when you log in. Think of a concert:
+
+| Token | Concert example | Lifetime | Sent with |
+| --- | --- | --- | --- |
+| **Access token** (a JWT) | The wristband that lets you in. Security only looks at it, they do not call anyone. | **5 minutes** | Every API request |
+| **Refresh token** (random text) | Your ticket. When the wristband expires, you show the ticket at the desk and get a new wristband. | **7 days** | Only to `/refresh` |
+
+Why two tokens?
+
+- The API checks an access token **without a database lookup**, so it is fast. But it cannot be "taken back", so it must expire quickly.
+- The refresh token **is stored in the database**, so the server can cancel it (logout, password change, stolen token).
+- Together you get speed **and** control.
+
+---
+
+## 3. Run it on your machine
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and one of the following.
+
+### Option A: Docker (easiest, no SQL Server install)
 
 ```bash
 docker compose up --build
 ```
 
-Open <http://localhost:8080/scalar>.
+Then open **http://localhost:8080/scalar** in your browser.
 
-### Option B: .NET SDK
+### Option B: Your own SQL Server
 
-Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download) and a SQL Server instance.
-The default Development connection string uses LocalDB (installed with Visual Studio on Windows x64).
-To use another server, keep the connection string out of source control with user secrets:
+1. Tell the app how to reach your database. **User secrets** keep passwords out of Git:
 
-```bash
-cd JwtTokenWithIdentity
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=localhost,1433;Database=JwtTokenWithIdentity;User Id=sa;Password=<password>;TrustServerCertificate=True"
-dotnet run
-```
+   ```bash
+   cd JwtTokenWithIdentity
+   dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=localhost;Database=JwtTokenWithIdentity;User Id=sa;Password=<your-password>;TrustServerCertificate=True"
+   ```
 
-Open <http://localhost:5000/scalar>. In Development the database is migrated on startup and an admin account is seeded:
-`admin@example.com` / `Admin123!dev`.
+   On Windows (x64) with Visual Studio you can skip this step: the default setting uses **LocalDB**.
 
-[`JwtTokenWithIdentity.http`](JwtTokenWithIdentity/JwtTokenWithIdentity.http) walks through the full flow:
-register, confirm, login, call a protected endpoint, refresh, replay detection, admin actions and logout.
-In Development, email codes are written to the console log instead of being sent.
+2. Run the app:
 
-## How the tokens work
+   ```bash
+   dotnet run --launch-profile http
+   ```
 
-```
- Client                                        API
-   |  POST /api/account/login  (email, password)  |
-   |--------------------------------------------->|  verify password, lockout, 2FA
-   |   accessToken (5 min) + refreshToken (7 d)    |  store SHA-256(refreshToken)
-   |<---------------------------------------------|
-   |                                               |
-   |  GET /api/products   Authorization: Bearer AT |
-   |--------------------------------------------->|  validate signature, issuer,
-   |<---------------------------------------------|  audience, lifetime, algorithm
-   |                                               |
-   |  POST /api/account/refresh  (refreshToken)    |
-   |--------------------------------------------->|  revoke old token, issue new pair,
-   |   new accessToken + new refreshToken          |  roles are re-read from the database
-   |<---------------------------------------------|
-```
+3. Open **http://localhost:5000/scalar**.
 
-- **Access tokens are stateless.** The API never looks them up, which keeps every request fast.
-  Because they cannot be revoked, they live only a few minutes.
-- **Refresh tokens are stateful.** They can be revoked (logout, password change/reset, 2FA change,
-  reuse detection). Only their hash is stored, so a database leak does not expose usable tokens.
-- **Rotation + reuse detection.** Each refresh token works once. If an old token shows up again,
-  someone copied it, so all of that user's sessions are revoked.
-- **Role changes** apply at the next refresh, because roles are loaded from the database each time.
+When the app starts in Development it automatically:
 
-## Endpoints
+- creates the database and tables (EF Core migrations),
+- adds three sample products,
+- creates an admin user: **`admin@example.com`** / **`Admin123!dev`**.
 
-| Method | Route | Auth | Description |
+---
+
+## 4. Try it step by step
+
+Open [`JwtTokenWithIdentity/JwtTokenWithIdentity.http`](JwtTokenWithIdentity/JwtTokenWithIdentity.http)
+in Visual Studio, Rider or VS Code (with the *REST Client* extension) and click **Send Request** above each request, from top to bottom.
+You can do the same in the Scalar page in your browser.
+
+| # | Request | What you should see | What it teaches |
 | --- | --- | --- | --- |
-| POST | `/api/account/register` | – | Create an account; sends a confirmation code |
+| 1 | Register | `202 Accepted` | A new account is created, but it cannot log in yet |
+| – | Look at the console | `[DEV EMAIL] Email confirmation code for ...: CfDJ8...` | In development, emails are printed instead of sent |
+| 2 | Confirm email (paste the code) | `204 No Content` | The email address is proven to be yours |
+| 3 | Login | `accessToken` and `refreshToken` | Paste the access token into [jwt.io](https://jwt.io) and find `"role": "User"` |
+| 4 | Get products | A list of products | The access token goes in the `Authorization: Bearer ...` header |
+| 6 | Refresh | A **new** pair of tokens | The old refresh token is now cancelled |
+| 7 | Refresh again with the **old** token | `401` and a warning in the console | Someone re-using an old token looks like theft, so **all** sessions of that user are closed |
+| 8–10 | Log in as admin, add a product, list users | `201 Created`, user list | Only admins and managers may change products |
+| 11 | Logout | `204` | The refresh token is cancelled |
+
+Try breaking things too: call products without a token (`401`), add a product as a normal user (`403`),
+or log in with a wrong password 5 times (the account is locked for 15 minutes).
+
+---
+
+## 5. What happens when you log in?
+
+```
+  You (client)                                        API
+      │   POST /api/account/login  { email, password }  │
+      │ ───────────────────────────────────────────────►│  1. Is the password correct?
+      │                                                  │  2. Is the email confirmed? Is the account locked?
+      │                                                  │  3. Is two-factor login on? Then a code is needed.
+      │   { accessToken, refreshToken }                  │  4. Create a JWT with your id, email and roles.
+      │ ◄─────────────────────────────────────────────── │  5. Create a refresh token, save only its hash.
+      │                                                  │
+      │   GET /api/products                              │
+      │   Authorization: Bearer <accessToken>            │
+      │ ───────────────────────────────────────────────►│  Check the signature, issuer, audience
+      │   [ products ]                                   │  and expiry. No database needed.
+      │ ◄─────────────────────────────────────────────── │
+      │                                                  │
+      │   (5 minutes later the access token expires)     │
+      │   POST /api/account/refresh { refreshToken }     │
+      │ ───────────────────────────────────────────────►│  Cancel the old refresh token,
+      │   { new accessToken, new refreshToken }          │  read your roles again, give a new pair.
+      │ ◄─────────────────────────────────────────────── │
+```
+
+---
+
+## 6. Features and why they exist
+
+| Feature | Why it matters |
+| --- | --- |
+| **Short-lived access tokens** (5 min) | A stolen access token stops working quickly. |
+| **Refresh token rotation** | Every refresh token works only once. |
+| **Reuse detection** | If an old refresh token comes back, someone copied it, so all sessions of that user are closed. |
+| **Hashed refresh tokens** | The database stores only a SHA-256 hash. A leaked database does not leak usable tokens. |
+| **Logout / logout everywhere** | Cancel one session or all devices. |
+| **Roles and policies** | `Admin`, `Manager`, `User`. The `ManageProducts` policy allows admins and managers to change products. |
+| **Role changes apply on refresh** | Roles are read from the database every time a token is created. |
+| **Email confirmation** | Nobody can sign up with someone else's address. |
+| **Password reset and change** | Both also close all existing sessions. |
+| **Two-factor login (2FA)** | With an authenticator app (Google/Microsoft Authenticator) and one-time recovery codes. |
+| **Account lockout** | 5 wrong passwords lock the account for 15 minutes. |
+| **Rate limiting** | At most 10 account requests per minute per IP address, to slow down password guessing. |
+| **No account guessing** | Register, login and password reset answer the same way whether an email exists or not. |
+| **Startup checks** | A wrong or too short signing key stops the app at startup with a clear message, not at the first request. |
+| **Standard error format** | Errors are returned as [Problem Details](https://www.rfc-editor.org/rfc/rfc9457). Internal error details never reach the client. |
+| **Optional RS256 + JWKS** | Other services can check tokens with a public key (see [Going further](#12-going-further)). |
+
+---
+
+## 7. Where to start reading the code
+
+Read the files in this order. Each step builds on the previous one.
+
+1. [`Program.cs`](JwtTokenWithIdentity/Program.cs): the whole app on one screen.
+2. [`Infrastructure/ServiceCollectionExtensions.cs`](JwtTokenWithIdentity/Infrastructure/ServiceCollectionExtensions.cs): how Identity, JWT, the database and CORS are set up.
+3. [`Controllers/AccountController.cs`](JwtTokenWithIdentity/Controllers/AccountController.cs): register, confirm, login, refresh, logout, password reset.
+4. [`Authentication/LoginService.cs`](JwtTokenWithIdentity/Authentication/LoginService.cs): password, lockout and 2FA checks.
+5. [`Authentication/AuthTokenIssuer.cs`](JwtTokenWithIdentity/Authentication/AuthTokenIssuer.cs): the **one** place where token pairs are created.
+6. [`Authentication/AccessTokenFactory.cs`](JwtTokenWithIdentity/Authentication/AccessTokenFactory.cs): how a JWT is built.
+7. [`Authentication/RefreshTokenService.cs`](JwtTokenWithIdentity/Authentication/RefreshTokenService.cs): rotation, reuse detection, logout.
+8. [`Controllers/ProductsController.cs`](JwtTokenWithIdentity/Controllers/ProductsController.cs) and [`AdminController.cs`](JwtTokenWithIdentity/Controllers/AdminController.cs): `[Authorize]`, roles and policies in practice.
+
+```
+JwtTokenWithIdentity/
+├── Authentication/   Everything about tokens, keys, login and roles
+├── Contracts/        Request and response classes (what the API receives and returns)
+├── Controllers/      The HTTP endpoints
+├── Data/             Database: DbContext, tables, migrations, sample data
+├── Email/            The email interface and the development version
+├── Infrastructure/   Setup code: services, rate limiting, OpenAPI, paging
+└── Program.cs        Start here
+JwtTokenWithIdentity.Tests/   Automated tests that run the whole API in memory
+```
+
+---
+
+## 8. All endpoints
+
+"User" means you must send an access token. "–" means anyone can call it.
+
+| Method | Route | Who | What it does |
+| --- | --- | --- | --- |
+| POST | `/api/account/register` | – | Create an account and send a confirmation code |
 | POST | `/api/account/confirm-email` | – | Confirm the email with the code |
 | POST | `/api/account/resend-confirmation` | – | Send the confirmation code again |
-| POST | `/api/account/login` | – | Get an access + refresh token pair (add `twoFactorCode` or `twoFactorRecoveryCode` when 2FA is on) |
-| POST | `/api/account/refresh` | – | Rotate the refresh token, get a new pair |
-| POST | `/api/account/logout` | User | Revoke one refresh token |
-| POST | `/api/account/logout-all` | User | Revoke all refresh tokens of the user |
+| POST | `/api/account/login` | – | Get tokens. Add `twoFactorCode` or `twoFactorRecoveryCode` if 2FA is on |
+| POST | `/api/account/refresh` | – | Get a new token pair with a refresh token |
+| POST | `/api/account/logout` | User | Cancel one refresh token |
+| POST | `/api/account/logout-all` | User | Cancel all refresh tokens (all devices) |
 | POST | `/api/account/forgot-password` | – | Send a password reset code |
 | POST | `/api/account/reset-password` | – | Set a new password with the code |
-| GET | `/api/manage/profile` | User | Current user, roles and 2FA state |
-| POST | `/api/manage/change-password` | User | Change password (signs out other sessions) |
-| GET | `/api/manage/2fa` | User | Authenticator key and `otpauth://` URI |
-| POST | `/api/manage/2fa/enable` | User | Enable 2FA with a code; returns recovery codes |
-| POST | `/api/manage/2fa/disable` | User | Disable 2FA |
-| POST | `/api/manage/2fa/recovery-codes` | User | Generate new recovery codes |
-| GET | `/api/products` | User | Paged product list |
+| GET | `/api/manage/profile` | User | Your account, roles and 2FA status |
+| POST | `/api/manage/change-password` | User | Change your password |
+| GET | `/api/manage/2fa` | User | Key to add to your authenticator app |
+| POST | `/api/manage/2fa/enable` | User | Turn 2FA on; returns recovery codes |
+| POST | `/api/manage/2fa/disable` | User | Turn 2FA off |
+| POST | `/api/manage/2fa/recovery-codes` | User | Get new recovery codes |
+| GET | `/api/products` | User | List products (`?page=1&pageSize=20`) |
 | GET | `/api/products/{id}` | User | One product |
-| POST / PUT / DELETE | `/api/products[/{id}]` | Admin, Manager | Manage products (`ManageProducts` policy) |
-| GET | `/api/admin/users` | Admin | Paged users with roles |
-| PUT / DELETE | `/api/admin/users/{id}/roles/{role}` | Admin | Grant or remove a role |
-| GET | `/.well-known/jwks.json` | – | Public signing key (RS256 only) |
+| POST / PUT / DELETE | `/api/products[/{id}]` | Admin, Manager | Add, change or delete products |
+| GET | `/api/admin/users` | Admin | List users and their roles |
+| PUT / DELETE | `/api/admin/users/{id}/roles/{role}` | Admin | Give or take away a role |
+| GET | `/.well-known/jwks.json` | – | Public key (only with RS256) |
 
-## Configuration
+---
 
-| Key | Default | Description |
+## 9. Settings
+
+Settings live in `appsettings.json`. Development values are in `appsettings.Development.json`.
+
+| Setting | Default | Meaning |
 | --- | --- | --- |
-| `ConnectionStrings:DefaultConnection` | – | SQL Server connection string (required) |
-| `Jwt:Issuer`, `Jwt:Audience` | `JwtTokenWithIdentity` | Written into and validated on every token |
-| `Jwt:SigningKey` | – | HS256 secret, at least 32 bytes. Set this **or** `RsaPrivateKeyPath` |
-| `Jwt:RsaPrivateKeyPath` | – | PEM file for RS256; enables the JWKS endpoint |
-| `Jwt:AccessTokenLifetime` | `00:05:00` | 30 seconds to 1 hour |
-| `Jwt:RefreshTokenLifetime` | `7.00:00:00` | 5 minutes to 90 days |
-| `Database:MigrateOnStartup` | `false` (`true` in Development) | Apply EF Core migrations at startup |
-| `Seed:Admin:Email`, `Seed:Admin:Password` | – | Creates an admin account if both are set |
-| `Cors:AllowedOrigins` | `[]` | Browser origins allowed to call the API |
-| `RateLimiting:Authentication:PermitLimit` / `Window` | `10` / `00:01:00` | Requests per IP on `/api/account/*` |
-| `DataProtection:KeysDirectory` | – | Persist the keys that protect email/reset codes |
+| `ConnectionStrings:DefaultConnection` | – | How to reach SQL Server (**required**) |
+| `Jwt:SigningKey` | – | Secret used to sign tokens. At least 32 characters. Set this **or** `RsaPrivateKeyPath` |
+| `Jwt:RsaPrivateKeyPath` | – | Path to an RSA key file, for RS256 |
+| `Jwt:Issuer`, `Jwt:Audience` | `JwtTokenWithIdentity` | Who creates the token and who it is for; both are checked |
+| `Jwt:AccessTokenLifetime` | `00:05:00` | 5 minutes |
+| `Jwt:RefreshTokenLifetime` | `7.00:00:00` | 7 days |
+| `Database:MigrateOnStartup` | `false` (`true` in Development) | Create or update the database when the app starts |
+| `Seed:Admin:Email`, `Seed:Admin:Password` | – | Create an admin user if both are set |
+| `Cors:AllowedOrigins` | `[]` | Websites (frontends) allowed to call the API from a browser |
+| `RateLimiting:Authentication:PermitLimit` / `Window` | `10` / `00:01:00` | Requests per IP for `/api/account/*` |
+| `DataProtection:KeysDirectory` | – | Folder for the keys that protect email and reset codes |
 
-Invalid JWT settings stop the application at startup with a clear message instead of failing at the first request.
-Outside Development, provide secrets through environment variables (`Jwt__SigningKey`) or a secret store, never
-through `appsettings.json`. The application also refuses to start outside Development until a real
-`IAccountEmailSender` (SMTP, SendGrid, …) is registered; see [Sending emails](#sending-emails-and-sms).
+> 🔐 **Never commit real passwords or keys.** In production, use environment variables
+> (for example `Jwt__SigningKey`) or a secret store. The values in `appsettings.Development.json` are for your machine only.
 
-## Sending emails (and SMS)
+---
 
-The project does **not** send real emails. It only defines the contract
+## 10. Sending emails (and SMS)
+
+**This project does not send real emails.** It only defines what an email sender must do, in
 [`IAccountEmailSender`](JwtTokenWithIdentity/Email/IAccountEmailSender.cs):
 
 ```csharp
@@ -158,46 +286,61 @@ Task SendEmailConfirmationCodeAsync(ApplicationUser user, string code, Cancellat
 Task SendPasswordResetCodeAsync(ApplicationUser user, string code, CancellationToken cancellationToken);
 ```
 
-- In **Development**, `LoggingAccountEmailSender` writes the codes to the console log.
-- In **every other environment** the application refuses to start until you register a real implementation,
-  so a system that cannot deliver codes (or logs them) never reaches production by accident.
+- In **Development**, `LoggingAccountEmailSender` prints the codes to the console.
+- In **any other environment** the app refuses to start until you add a real sender. This way an app that cannot send codes never goes live by mistake.
 
-To send real emails, implement the interface and register it in `AddAccountEmailSender`
-([ServiceCollectionExtensions.cs](JwtTokenWithIdentity/Infrastructure/ServiceCollectionExtensions.cs)).
-Nothing else in the code changes. Common choices:
+To send real emails, write a class that implements `IAccountEmailSender` and register it in `AddAccountEmailSender`
+([`ServiceCollectionExtensions.cs`](JwtTokenWithIdentity/Infrastructure/ServiceCollectionExtensions.cs)). Nothing else changes.
 
-| Option | When it fits |
+| Option | When to use it |
 | --- | --- |
-| SMTP with [MailKit](https://github.com/jstedfast/MailKit) | Any mail server (Gmail, Outlook, your own); `System.Net.Mail.SmtpClient` is no longer recommended |
-| SendGrid, Amazon SES, Azure Communication Services | Production delivery rates, bounce handling and tracking |
+| SMTP with [MailKit](https://github.com/jstedfast/MailKit) | Works with any mail server (Gmail, Outlook, your company). `System.Net.Mail.SmtpClient` is no longer recommended. |
+| SendGrid, Amazon SES, Azure Communication Services | Real products that send many emails and need delivery reports |
 
-Tip: for local testing, run [Mailpit](https://mailpit.axllent.org/) as a fake SMTP server and read the messages
-in its web UI instead of copying codes from the log.
+💡 For local testing, [Mailpit](https://mailpit.axllent.org/) is a fake mail server with a web page where you can read the emails.
 
-**SMS** is not included. ASP.NET Core Identity already has phone number confirmation and a phone token provider;
-add an SMS provider (Twilio, a local operator, …) behind a similar interface if you need it.
-Avoid SMS as a second factor: it is vulnerable to SIM swapping. The authenticator app (TOTP) flow in this
-project is the stronger option.
+**SMS** is not included. Identity already supports phone number confirmation; you would add an SMS provider
+(Twilio, a local operator, …) behind a similar interface. Do **not** use SMS for two-factor login if you can avoid it:
+phone numbers can be stolen with "SIM swap" attacks. The authenticator app option in this project is safer.
 
-## RS256 and JWKS
+---
 
-With HS256 every service that validates tokens must know the secret, and therefore could also create tokens.
-With RS256 only this API holds the private key; other services validate with the public key from
-`/.well-known/jwks.json`.
+## 11. Running the tests
 
 ```bash
+dotnet test --solution JwtTokenWithIdentity.sln
+```
+
+The tests start the real API in memory with a temporary SQLite database, so you do not need SQL Server.
+Test names read like sentences, for example `Reusing_a_rotated_token_revokes_the_whole_session_family`.
+Reading them is a quick way to learn what the API promises.
+
+---
+
+## 12. Going further
+
+### RS256 and the JWKS endpoint
+
+By default tokens are signed with **HS256**: one secret key both **creates** and **checks** tokens.
+If another service must check your tokens, it would need that secret, and could then create tokens too.
+
+With **RS256** there are two keys: a **private key** that only this API has (to create tokens) and a
+**public key** that anyone may have (to check tokens). The API publishes the public key at `/.well-known/jwks.json`.
+
+```bash
+# Create a key file
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-signing-key.pem
 ```
 
 ```json
-"Jwt": { "SigningKey": "", "RsaPrivateKeyPath": "/run/secrets/jwt-signing-key.pem" }
+"Jwt": { "SigningKey": "", "RsaPrivateKeyPath": "/path/to/jwt-signing-key.pem" }
 ```
 
-A consuming service validates tokens with the public key only:
+Another service can then check tokens using only the public key:
 
 ```csharp
 using var http = new HttpClient();
-var keySet = new JsonWebKeySet(await http.GetStringAsync("https://auth.example.com/.well-known/jwks.json"));
+var keySet = new JsonWebKeySet(await http.GetStringAsync("https://your-api/.well-known/jwks.json"));
 
 builder.Services.AddAuthentication().AddJwtBearer(options =>
 {
@@ -213,58 +356,49 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 });
 ```
 
-## Security notes
+### Should I use this or `MapIdentityApi`?
 
-- Validation pins the signing algorithm (`ValidAlgorithms`), so `alg: none` and HS/RS confusion attacks fail.
-- Passwords are checked with `CheckPasswordSignInAsync`: no Identity cookie is ever issued.
-- Login hashes a dummy password for unknown emails so response time does not reveal registered addresses.
-- Email and reset codes are only delivered by email, never returned by the API.
-- Password reset, password change and 2FA changes revoke all refresh tokens.
-- An expired-token cleanup job keeps the refresh token table small.
-- Behind a reverse proxy, enable forwarded headers so rate limiting sees the real client IP.
-- Running more than one instance? Persist data protection keys to a shared location.
-
-## Custom JWT or `MapIdentityApi`?
-
-Since .NET 8, ASP.NET Core ships [`MapIdentityApi`](https://learn.microsoft.com/aspnet/core/security/authentication/identity-api-authorization),
-which adds ready-made `/register`, `/login`, `/refresh` endpoints.
+Since .NET 8, ASP.NET Core has [`MapIdentityApi`](https://learn.microsoft.com/aspnet/core/security/authentication/identity-api-authorization),
+which adds ready-made login endpoints with almost no code.
 
 | | `MapIdentityApi` | This project |
 | --- | --- | --- |
-| Token format | Opaque, readable only by the issuing app | Standard JWT, readable by any service |
-| Validation by other services | Not possible | Yes, with the shared key or JWKS |
-| Refresh token revocation / reuse detection | No server-side store | Yes |
-| Custom claims, lifetimes, endpoints | Limited | Full control |
-| Amount of code | Almost none | You own and maintain it |
+| Token type | Special format only this app can read | Standard JWT, any service can check it |
+| Other services can check tokens | No | Yes |
+| Cancel refresh tokens, detect stolen ones | No | Yes |
+| Change claims, lifetimes, endpoints | Limited | Fully |
+| Code you maintain | Almost none | You own it |
 
-Choose `MapIdentityApi` for a single app whose own frontend is the only client.
-Choose JWTs when other services, mobile apps or third parties must validate tokens, or when you need
-revocation and full control over claims.
+**Simple rule:** one app with its own frontend → `MapIdentityApi` is enough.
+Mobile apps, several services or third parties → use JWTs like this project.
 
-## Project layout
+### More security notes
 
-```
-JwtTokenWithIdentity/
-├── Authentication/   JWT options, signing keys, token factory, refresh tokens, login, JWKS
-├── Contracts/        Request and response records
-├── Controllers/      Account, Manage (profile + 2FA), Products, Admin
-├── Data/             DbContext, entities, EF configurations, migrations, seeding
-├── Email/            IAccountEmailSender and the development logger implementation
-├── Infrastructure/   Service registration, rate limiting, OpenAPI, paging helpers
-└── Program.cs
-JwtTokenWithIdentity.Tests/   Integration tests (WebApplicationFactory + SQLite in memory)
-```
+- Token checking only accepts the expected algorithm, so tricks like `alg: none` do not work.
+- No login cookie is ever created; the API uses tokens only.
+- For unknown emails the login still does the slow password check, so response time does not reveal which emails exist.
+- Codes are only sent by email, never returned by the API.
+- A background job deletes expired refresh tokens every day.
+- Behind a reverse proxy (Nginx, IIS, a load balancer), enable *forwarded headers* so rate limiting sees the real client IP.
+- Running more than one copy of the API? Store the data protection keys in a shared place (`DataProtection:KeysDirectory`).
 
-## Tests
+---
 
-```bash
-dotnet test --solution JwtTokenWithIdentity.sln
-```
+## 13. Troubleshooting
 
-The integration tests run the real application in memory and cover registration and confirmation,
-enumeration resistance, lockout, refresh rotation and reuse detection, logout, password reset,
-roles and policies, two-factor login, RS256/JWKS and rate limiting.
+| Problem | Reason and fix |
+| --- | --- |
+| Login returns `401` right after registering | The email is not confirmed yet. Copy the code from the console and call `confirm-email`. |
+| `429 Too Many Requests` | More than 10 account requests in one minute. Wait a minute. |
+| Login keeps failing with the right password | 5 wrong attempts lock the account for 15 minutes. |
+| `401` on products after a few minutes | The access token expired (5 min). Call `refresh`. |
+| New role does not work yet | Roles go into the token when it is created. Call `refresh` to get a token with the new role. |
+| "Unable to load the SQLUserInstance.dll" | LocalDB does not run on ARM computers. Use Docker (option A) or your own SQL Server (option B). |
+| "ConnectionStrings:DefaultConnection is not configured" | Set the connection string (see [Run it on your machine](#3-run-it-on-your-machine)). |
+| App does not start outside Development: "No IAccountEmailSender is registered" | Add a real email sender (see [Sending emails](#10-sending-emails-and-sms)). |
+
+---
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE): free to use, change and share.
