@@ -11,7 +11,7 @@ RUN dotnet restore JwtTokenWithIdentity/JwtTokenWithIdentity.csproj
 COPY JwtTokenWithIdentity/ JwtTokenWithIdentity/
 RUN dotnet publish JwtTokenWithIdentity/JwtTokenWithIdentity.csproj -c Release -o /app --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
 # Data protection keys (email confirmation / password reset codes) survive restarts in this volume.
